@@ -1,0 +1,8 @@
+audioop-lts==0.2.2
+click==8.4.2
+deprecation==2.1.0
+eyeD3==0.9.9
+filetype==1.2.0
+packaging==26.3
+pip==25.3
+pydub==0.25.1
