@@ -2,6 +2,7 @@
 
 # pyenv specific
 pyenv.cfg
+pyvenv.cfg
 
 # for testing purposes
 secvences
