@@ -12,3 +12,6 @@ lib
 lib64
 include
 bin
+
+test/
+__pycache__/
