@@ -1,8 +1,10 @@
-import click
-from pydub import AudioSegment
-import eyed3
 import os
 import time
+
+import click
+from pydub import AudioSegment
+
+from track_segment import TrackSegment
 
 
 def parse_total_seconds(time_str: str) -> int:
@@ -22,28 +24,39 @@ def parse_total_seconds(time_str: str) -> int:
         )
 
 
-def prettify(time):
-    time = time / 1000
-    return f"{int(time//3600):0>2}:{int(time//60):0>2}:{int(time%60):0>2}"
+class WrongTimestampFormat(Exception):
+    pass
 
 
 @click.command()
-# @click.option(
-#     "--artist-first",
-#     "artist_first",
-#     is_flag=True,
-#     help="If passed specifies that the artist name comes first in timestamps.",
-# )
 @click.option(
     "-t",
     "timestamps_file",
     required=True,
     help="Specifies the timestamps file. The required format is XX:XX:XX or XX:XX",
 )
+@click.option(
+    "-i",
+    "--invert",
+    is_flag=True,
+    default=False,
+    help="Inverts the order of artist and title, by default it's artist - title",
+)
+@click.option(
+    "-n", "--number", is_flag=True, default=False, help="Numbers the tracks if true"
+)
+@click.option("-a", "--dont-tag", is_flag=True, default=False)
 @click.argument("collection_filename")
-def main(timestamps_file: str, collection_filename: str):
-    raw_lines: list = []
-    track_time_pair: dict = {}
+def main(
+    timestamps_file: str,
+    invert: bool,
+    number: bool,
+    dont_tag: bool,
+    collection_filename: str,
+):
+    flags = {"invert": invert, "number": number, "dont_tag": dont_tag}
+    print(flags)
+    time_track_pair: dict = {}
 
     print("Opening collection file...")
     start_time = time.perf_counter()
@@ -52,61 +65,70 @@ def main(timestamps_file: str, collection_filename: str):
     else:
         song = AudioSegment.from_mp3(f"./{collection_filename}")
     end_time = time.perf_counter()
-    print(f"File opened in {end_time-start_time:.6f} seconds")
+    print(f"File opened in {end_time - start_time:.6f} seconds")
 
-    with open(timestamps_file, "r") as ts_file:
-        print("Parsing timestamps...")
-        for line in ts_file:
-            line = line.replace("\n", "")
-            raw_lines.append(line)
+    timestamps_file_contents = []
+    with open(timestamps_file, "r") as f:
+        timestamps_file_contents = f.readlines()
+        f.close()
 
-    for i in raw_lines:
-        r = i.split(" > ")
-        track_time_pair[r[0]] = r[1]
+    print("Parsing timestamps...")
+    for line in timestamps_file_contents:
+        line_index = timestamps_file_contents.index(line)
+        # new line characters mess up the naming
+        new_line = line.strip()
+        timestamps_file_contents[line_index] = new_line
 
-    times = [i for i in track_time_pair.keys()]
-    tracks = [i for i in track_time_pair.values()]
+    for i in timestamps_file_contents:
+        try:
+            lh, rh = i.split(" > ")
+            time_track_pair[lh] = rh
+        except ValueError:
+            raise WrongTimestampFormat("Invalid timestamp format")
+
+    times = [i for i in time_track_pair]
+    tracks = [i for i in time_track_pair.values()]
     print("Timestamps parsed.")
 
-    print("Starting cutting...")
-    for iterator in range(len(track_time_pair.keys())):
+    segments: list[TrackSegment] = []
+
+    print("Starting assembling...")
+    for iterator in range(len(times)):
         current_track_time = times[iterator]
         next_time = None
         try:
             next_time = times[iterator + 1]
             start_time = parse_total_seconds(current_track_time) * 1000
             end_time = parse_total_seconds(next_time) * 1000
-            fragment = song[start_time:end_time]
-            fragment.export(
-                f"./secvences/{track_time_pair[current_track_time]}.mp3",
-                format="mp3",
-                bitrate="320k",
-            )
-            print(
-                f"{tracks[iterator]} clipped {prettify(start_time)} - {prettify(end_time)}"
-            )
-            result_file = eyed3.load(
-                f"./secvences/{track_time_pair[current_track_time]}.mp3"
-            )
-            result_file.tag.track_num = iterator + 1
-            result_file.tag.save()
+            try:
+                artist, title = tracks[iterator].split(" - ")
+                segments.append(
+                    TrackSegment(start_time, end_time, artist, title, flags)
+                )
+            except ValueError:
+                segments.append(
+                    TrackSegment(start_time, end_time, "", tracks[iterator], flags)
+                )
         except IndexError:
             start_time = parse_total_seconds(current_track_time) * 1000
             end_time = song.duration_seconds * 1000
-            fragment = song[start_time:end_time]
-            fragment.export(
-                f"./secvences/{track_time_pair[current_track_time]}.mp3",
-                format="mp3",
-                bitrate="320k",
-            )
-            result_file = eyed3.load(
-                f"./secvences/{track_time_pair[current_track_time]}.mp3"
-            )
-            result_file.tag.track_num = iterator + 1
-            result_file.tag.save()
-            print(
-                f"{tracks[iterator]} clipped > {prettify(start_time)} - {prettify(end_time)}"
-            )
+            try:
+                artist, title = tracks[iterator].split(" - ")
+                segments.append(
+                    TrackSegment(start_time, end_time, artist, title, flags)
+                )
+            except ValueError:
+                segments.append(
+                    TrackSegment(start_time, end_time, "", tracks[iterator], flags)
+                )
+
+    os.makedirs("./secvences", exist_ok=True)
+    track_nr = 1
+    for s in segments:
+        if flags["number"] == True:
+            s.number = track_nr
+            track_nr += 1
+        print(s.save_fragment(song))
 
 
 if __name__ == "__main__":
